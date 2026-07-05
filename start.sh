@@ -4,8 +4,8 @@
 # 附加: 香港时区、firewalld 放行 SSH 端口、fail2ban 防护 SSH
 # 用法: sudo bash script.sh -u <用户名> -p <端口>
 # 示例: sudo bash script.sh -u myadmin -p 7022
-# 脚本将自动生成 ed25519 密钥对，私钥存放于用户家目录 .ssh/id_ed25519，
-# 请务必在配置完成后将私钥安全下载到本地，并删除服务器上的私钥（如不愿保留）。
+# 脚本将自动生成 ed25519 密钥对，公钥写入 authorized_keys；
+# 脚本结束时会输出私钥内容供本地保存，随后从服务器删除私钥。
 #===============================================================================
 
 set -e
@@ -100,6 +100,7 @@ usermod -aG wheel "${USERNAME}"
 echo ">>> 在本地生成 ed25519 密钥对 ..."
 SSH_DIR="/home/${USERNAME}/.ssh"
 AUTH_KEYS="${SSH_DIR}/authorized_keys"
+SSH_PRIV_KEY="${SSH_DIR}/id_ed25519"
 mkdir -p "${SSH_DIR}"
 chmod 700 "${SSH_DIR}"
 
@@ -111,11 +112,11 @@ ssh-keygen -t ed25519 -f "${TMP_KEY}" -N "" -C "${USERNAME}@$(hostname)" >/dev/n
 cat "${TMP_KEY}.pub" > "${AUTH_KEYS}"
 echo "公钥已写入 ${AUTH_KEYS}"
 
-# 将私钥移动到用户 .ssh 目录
-mv "${TMP_KEY}" "${SSH_DIR}/id_ed25519"
-chmod 600 "${SSH_DIR}/id_ed25519"
+# 将私钥移动到用户 .ssh 目录（脚本结束前会输出并删除）
+mv "${TMP_KEY}" "${SSH_PRIV_KEY}"
+chmod 600 "${SSH_PRIV_KEY}"
 chown -R "${USERNAME}:${USERNAME}" "${SSH_DIR}"
-echo "私钥已保存至 ${SSH_DIR}/id_ed25519"
+echo "私钥已生成: ${SSH_PRIV_KEY}（脚本结束时会输出内容并删除）"
 
 # 清理 /tmp 下的临时公钥文件（私钥已移走）
 rm -f "${TMP_KEY}.pub"
@@ -306,12 +307,24 @@ echo "============================================="
 echo "配置完成！请验证以下功能："
 echo "0. 时区: $(timedatectl show -p Timezone --value 2>/dev/null || echo 'Asia/Hong_Kong')"
 echo "   防火墙: firewalld 已放行 TCP ${SSHPORT}；fail2ban 已启用 sshd 防护"
-echo "1. 私钥路径: ${SSH_DIR}/id_ed25519"
-echo "   请立即将该私钥下载到本地 (例如用 cat 或复制内容)"
-echo "   并在本地执行 chmod 600 <私钥文件>"
+echo "1. 将下方输出的私钥保存到本地文件，并执行 chmod 600 <私钥文件>"
 echo "   登录: ssh -i <私钥文件> ${USERNAME}@<服务器IP> -p ${SSHPORT}"
 echo "   预期: 密钥 + 2FA 验证码"
 echo "2. 登录后执行 sudo whoami，应要求输入 2FA 验证码"
 echo "3. 尝试 root 登录应被拒绝: ssh root@<IP> -p ${SSHPORT}"
-echo "4. 若不再需要服务器保留私钥，建议删除: rm ${SSH_DIR}/id_ed25519"
+echo "============================================="
+
+echo ""
+echo "============================================="
+echo "⚠️  SSH 私钥内容（请立即复制保存到本地，随后将从服务器删除）"
+echo "============================================="
+if [ -f "${SSH_PRIV_KEY}" ]; then
+    cat "${SSH_PRIV_KEY}"
+    rm -f "${SSH_PRIV_KEY}"
+    echo "============================================="
+    echo "服务器私钥已删除: ${SSH_PRIV_KEY}"
+else
+    echo "警告: 未找到私钥文件 ${SSH_PRIV_KEY}"
+    echo "============================================="
+fi
 echo "============================================="
