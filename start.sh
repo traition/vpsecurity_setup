@@ -1,6 +1,7 @@
 #!/bin/bash
 #===============================================================================
 # AlmaLinux 10: SSH 密钥(ed25519) + Google Authenticator 双因素认证配置脚本
+# 附加: 香港时区、firewalld 放行 SSH 端口、fail2ban 防护 SSH
 # 用法: sudo bash script.sh -u <用户名> -p <端口>
 # 示例: sudo bash script.sh -u myadmin -p 7022
 # 脚本将自动生成 ed25519 密钥对，私钥存放于用户家目录 .ssh/id_ed25519，
@@ -33,6 +34,16 @@ done
 if [ "$EUID" -ne 0 ]; then
     echo "请使用 root 用户执行此脚本 (sudo ...)"
     exit 1
+fi
+
+# ---------- 设置时区为香港时间 ----------
+echo ">>> 设置系统时区为 Asia/Hong_Kong ..."
+if command -v timedatectl >/dev/null 2>&1; then
+    timedatectl set-timezone Asia/Hong_Kong
+    timedatectl status --no-pager
+else
+    ln -sf /usr/share/zoneinfo/Asia/Hong_Kong /etc/localtime
+    echo "Asia/Hong_Kong" > /etc/timezone 2>/dev/null || true
 fi
 
 # ---------- 创建用户 ----------
@@ -80,7 +91,7 @@ fi
 # ---------- 安装所需软件 ----------
 echo ">>> 安装 EPEL 与必要软件包 ..."
 dnf install -y epel-release || echo "EPEL 安装失败，继续尝试安装剩余包"
-dnf install -y google-authenticator qrencode sudo expect
+dnf install -y google-authenticator qrencode sudo expect fail2ban firewalld
 
 # ---------- 加入 wheel 组 ----------
 usermod -aG wheel "${USERNAME}"
@@ -157,9 +168,34 @@ if ! sshd -t; then
     exit 1
 fi
 
+# ---------- 配置 firewalld 放行 SSH 端口 ----------
+echo ">>> 配置 firewalld，放行 TCP ${SSHPORT} ..."
+systemctl enable --now firewalld
+firewall-cmd --permanent --add-port="${SSHPORT}/tcp"
+firewall-cmd --reload
+firewall-cmd --list-ports
+
 echo ">>> 重启 sshd 服务 ..."
 systemctl restart sshd
 systemctl status sshd --no-pager
+
+# ---------- 配置 fail2ban 保护 SSH ----------
+echo ">>> 配置 fail2ban（sshd 防护）..."
+FAIL2BAN_JAIL="/etc/fail2ban/jail.d/sshd.local"
+cat > "${FAIL2BAN_JAIL}" <<EOF
+[sshd]
+enabled = true
+port = ${SSHPORT}
+backend = systemd
+journalmatch = _SYSTEMD_UNIT=sshd.service + _COMM=sshd
+maxretry = 5
+findtime = 600
+bantime = 3600
+EOF
+
+systemctl enable --now fail2ban
+systemctl restart fail2ban
+fail2ban-client status sshd 2>/dev/null || echo "fail2ban 已启动，sshd jail 将在首次失败登录后生效"
 
 # ---------- 自动配置 Google Authenticator（命令行参数方式）----------
 echo "============================================="
@@ -264,6 +300,8 @@ fi
 
 echo "============================================="
 echo "配置完成！请验证以下功能："
+echo "0. 时区: $(timedatectl show -p Timezone --value 2>/dev/null || echo 'Asia/Hong_Kong')"
+echo "   防火墙: firewalld 已放行 TCP ${SSHPORT}；fail2ban 已启用 sshd 防护"
 echo "1. 私钥路径: ${SSH_DIR}/id_ed25519"
 echo "   请立即将该私钥下载到本地 (例如用 scp 或复制内容)"
 echo "   并在本地执行 chmod 600 <私钥文件>"

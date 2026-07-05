@@ -2,13 +2,18 @@
 
 面向 **AlmaLinux 10**（及兼容的 RHEL 系发行版）的一键脚本，用于加固 SSH 登录：自动生成 **ed25519** 密钥、启用 **Google Authenticator（TOTP）** 双因素认证，并调整 **sshd / PAM** 相关配置。
 
+**仅限在全新主机上运行**
+
 ## 功能概览
 
 | 项目 | 说明 |
 |------|------|
+| 时区 | 设置为 **Asia/Hong_Kong**（香港时间） |
 | 用户 | 创建指定用户（已存在则跳过），加入 `wheel` 组 |
 | SSH 密钥 | 生成 ed25519 密钥对，公钥写入 `~/.ssh/authorized_keys` |
 | SSH 服务 | 自定义端口、禁止 root / 密码登录、仅允许 `publickey,keyboard-interactive` |
+| 防火墙 | 安装并启用 **firewalld**，永久放行用户指定的 SSH 端口 |
+| fail2ban | 安装并启用 **fail2ban**，为 sshd 开启防护（5 次失败 / 10 分钟内封禁 1 小时） |
 | 2FA | 非交互配置 Google Authenticator（QR 码、密钥、5 个紧急备用码） |
 | PAM | 在 `sshd`、`system-auth` 中启用 `pam_google_authenticator`；注释 `sshd` 中与 2FA 冲突的 `password-auth` / `postlogin` 行 |
 
@@ -16,7 +21,7 @@
 
 - **操作系统**：AlmaLinux 10（或同类 RHEL 系，使用 `dnf`）
 - **权限**：必须以 **root** 执行（`sudo` 或 root 登录）
-- **网络**：可访问 EPEL 与软件仓库（安装 `google-authenticator`、`qrencode` 等）
+- **网络**：可访问 EPEL 与软件仓库（安装 `google-authenticator`、`qrencode`、`fail2ban`、`firewalld` 等）
 - **终端**：新建用户设置密码、扫描 GA 二维码时，需要可用的 **TTY**（勿在无交互管道中创建新用户）
 
 ## 快速开始
@@ -84,7 +89,10 @@ sudo whoami
 
 ## 脚本会修改的主要文件
 
+- 系统时区（`timedatectl set-timezone Asia/Hong_Kong`）
 - `/etc/ssh/sshd_config` 及 `sshd_config.d` 下相关片段（如 `50-redhat.conf`、`50-cloud-init.conf`）
+- **firewalld** 规则（永久放行 `-p` 指定的 TCP 端口）
+- `/etc/fail2ban/jail.d/sshd.local`（启用 sshd jail，端口与 `-p` 一致）
 - `/etc/pam.d/sshd`（添加 2FA 模块，注释 `password-auth` / `postlogin` 相关 `auth` 行）
 - `/etc/pam.d/system-auth`（备份为 `system-auth.bak` 后添加 2FA）
 - `/home/<用户名>/.ssh/`、`~/.google_authenticator`
@@ -102,9 +110,10 @@ sudo whoami
 |------|------|
 | 无法设置新用户密码 | 不要仅用管道执行；在真实终端或 `sudo bash start.sh` 下运行 |
 | 看不到 QR / 密钥 | 确认使用最新脚本（含 `-C` 与 `tee` 输出）；查看 `/tmp/ga_output_<用户名>.txt` |
-| 改端口后无法连接 | 检查安全组/防火墙是否放行新端口；用旧会话修复 `sshd` 配置 |
+| 改端口后无法连接 | 检查云厂商安全组、`firewall-cmd --list-ports` 是否含新端口；用旧会话修复 `sshd` 配置 |
+| fail2ban 误封 IP | `fail2ban-client set sshd unbanip <IP>`；检查 `/var/log/fail2ban.log` |
 | `sshd -t` 失败 | 根据报错检查 `/etc/ssh/sshd_config`，脚本会在失败时中止 |
 
 ## 许可证
 
-见仓库根目录（如有）。使用前请自行评估风险并备份重要配置。
+None
