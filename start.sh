@@ -91,7 +91,7 @@ fi
 # ---------- 安装所需软件 ----------
 echo ">>> 安装 EPEL 与必要软件包 ..."
 dnf install -y epel-release || echo "EPEL 安装失败，继续尝试安装剩余包"
-dnf install -y google-authenticator qrencode sudo expect fail2ban firewalld
+dnf install -y google-authenticator sudo expect fail2ban firewalld
 
 # ---------- 加入 wheel 组 ----------
 usermod -aG wheel "${USERNAME}"
@@ -258,7 +258,11 @@ echo ">>> 配置 PAM 模块 ..."
 
 PAM_SSHD="/etc/pam.d/sshd"
 if ! grep -q "pam_google_authenticator.so" "${PAM_SSHD}"; then
-    sed -i '1i auth required pam_google_authenticator.so' "${PAM_SSHD}"
+    if grep -q '^#%PAM-1.0' "${PAM_SSHD}"; then
+        sed -i '/^#%PAM-1.0/a auth required pam_google_authenticator.so' "${PAM_SSHD}"
+    else
+        sed -i '1i auth required pam_google_authenticator.so' "${PAM_SSHD}"
+    fi
     echo "已添加 google_authenticator 到 ${PAM_SSHD}"
 else
     echo "${PAM_SSHD} 已包含 google_authenticator"
@@ -270,7 +274,7 @@ comment_pam_line_if_active() {
     local desc="$2"
     if grep -qE "^[[:space:]]*${pattern}[[:space:]]*$" "${PAM_SSHD}"; then
         sed -i -E "/^[[:space:]]*${pattern}[[:space:]]*$/{
-            /^[[:space:]]*#/! s/^\([[:space:]]*\)\(auth/\1# \2/
+            /^[[:space:]]*#/! s/^([[:space:]]*)auth/\1#auth/
         }" "${PAM_SSHD}"
         echo "已注释 ${PAM_SSHD} 中的: ${desc}"
     fi
@@ -303,7 +307,7 @@ echo "配置完成！请验证以下功能："
 echo "0. 时区: $(timedatectl show -p Timezone --value 2>/dev/null || echo 'Asia/Hong_Kong')"
 echo "   防火墙: firewalld 已放行 TCP ${SSHPORT}；fail2ban 已启用 sshd 防护"
 echo "1. 私钥路径: ${SSH_DIR}/id_ed25519"
-echo "   请立即将该私钥下载到本地 (例如用 scp 或复制内容)"
+echo "   请立即将该私钥下载到本地 (例如用 cat 或复制内容)"
 echo "   并在本地执行 chmod 600 <私钥文件>"
 echo "   登录: ssh -i <私钥文件> ${USERNAME}@<服务器IP> -p ${SSHPORT}"
 echo "   预期: 密钥 + 2FA 验证码"
