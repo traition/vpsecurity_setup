@@ -109,7 +109,7 @@ sudo whoami
 
 - 脚本会 **关闭密码登录**、**禁止 root SSH**，仅允许密钥 + 2FA，且仅允许后量子 KexAlgorithms。
 - **后量子防护模型**：在 SSH 会话中运行脚本时，该会话可能不是后量子加密，因此脚本不输出任何机密（无私钥、无 TOTP 密钥/备用码、不输入密码）；这些全部推迟到首次**后量子**登录时处理。
-- 首次登录流程期间，`pam_google_authenticator` 暂时带 `nullok`（对尚未注册 2FA 的账户放行），流程完成后自动移除。
+- 首次登录流程期间，仅该用户在 `sshd_config` 的 `Match User` 块中被设为 `AuthenticationMethods publickey` 并强制进入注册流程；PAM 不放宽，流程完成后该块自动移除。
 - 紧急备用码等同于账户权限，请离线妥善保管。
 - `--allow-ssh-secrets` 会让脚本在 SSH 会话中按控制台方式输出机密，仅在确认当前会话为后量子加密时使用。
 - 通过 `curl | bash` 执行前，请先审阅 [start.sh](./start.sh) 源码，确认符合你的安全策略。

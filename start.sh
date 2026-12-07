@@ -11,7 +11,7 @@
 #   - 脚本在控制台运行: 直接设置密码、生成 TOTP 并显示密钥/QR/备用码。
 #   - 脚本在 SSH 会话中运行（该会话可能不是后量子加密）: 不输出任何机密。
 #       * 不提示输入密码（用户以锁定密码创建）；
-#       * 不生成 TOTP；PAM 暂时使用 nullok；
+#       * 不生成 TOTP；该用户在首次登录前仅要求 publickey（Match 块），不放宽 PAM；
 #       * 新 sshd 仅允许后量子 KexAlgorithms；用户首次通过后量子 SSH 登录时，
 #         被强制执行 passwd + 2FA 注册，机密只经后量子通道传输；
 #       * 10 分钟内无人成功登录则自动回滚为默认 KEX（回滚后强制流程拒绝执行）。
@@ -432,6 +432,7 @@ EOF
     cat >> "${SSHD_CFG}" <<EOF
 ${MARK_BEGIN}
 Match User ${USERNAME}
+    AuthenticationMethods publickey
     ForceCommand /usr/bin/sudo -n ${HELPER_FIRST}
 ${MARK_END}
 EOF
@@ -576,21 +577,12 @@ if [ -f "${PAM_SYS}" ]; then
     fi
 fi
 
-# 推迟模式且尚未注册 2FA：暂时允许无 2FA 配置的账户通过（nullok），强制流程完成后自动移除
+# 清理旧版本遗留的 nullok / pam_permit（重复执行时）。
+# 推迟模式下，待注册账户通过 Match 块仅要求 publickey，无需放宽 PAM，避免削弱其他账户的 2FA。
 for f in "${PAM_SSHD}" "${PAM_SYS}"; do
-    [ -f "$f" ] || continue
-    sed -i '/pam_google_authenticator\.so/ s/[[:space:]]\+nullok//' "$f"
-    if [ "${PENDING}" -eq 1 ]; then
-        sed -i '/pam_google_authenticator\.so/ s/$/ nullok/' "$f"
-    fi
+    [ -f "$f" ] && sed -i '/pam_google_authenticator\.so/ s/[[:space:]]\+nullok//' "$f"
 done
-# nullok 对无密钥文件的账户返回 PAM_IGNORE；sshd 的 auth 栈若全部被忽略会判定失败
-# （客户端报 "unexpected message type 51"），故临时追加 pam_permit（公钥已先行验证）
 sed -i '/# vpsec-pending$/d' "${PAM_SSHD}"
-if [ "${PENDING}" -eq 1 ]; then
-    sed -i '/pam_google_authenticator\.so/a auth required pam_permit.so # vpsec-pending' "${PAM_SSHD}"
-fi
-[ "${PENDING}" -eq 1 ] && echo "已为待注册 2FA 的账户临时启用 nullok（首次登录流程结束后自动移除）。"
 
 # 登录确认钩子：PQ-only 期间任何成功登录即取消回滚
 if ! grep -q "vpsec-pq-confirm" "${PAM_SSHD}"; then
