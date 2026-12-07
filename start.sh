@@ -1,8 +1,8 @@
 #!/bin/bash
 #===============================================================================
 # AlmaLinux 10: SSH 密钥(ed25519) + Google Authenticator 双因素认证配置脚本
-# 附加: 香港时区、firewalld 放行 SSH 端口、fail2ban 防护 SSH
-# 用法: sudo bash script.sh -u <用户名> -p <端口>
+# 附加: 系统时区 UTC（新用户可选个人时区）、后量子 SSH 密钥交换、firewalld 放行 SSH 端口、fail2ban 防护 SSH
+# 用法: sudo bash script.sh -u <用户名> -p <端口> [-z <时区>]
 # 示例: sudo bash script.sh -u myadmin -p 7022
 # 脚本将自动生成 ed25519 密钥对，公钥写入 authorized_keys；
 # 脚本结束时会输出私钥内容供本地保存，随后从服务器删除私钥。
@@ -13,14 +13,16 @@ set -e
 # ---------- 默认值 ----------
 USERNAME="ec2-user"
 SSHPORT="7022"
+USER_TZ=""   # 新用户时区；留空则交互选择（默认 UTC）
 
 # ---------- 解析参数 ----------
-while getopts "u:p:h" opt; do
+while getopts "u:p:z:h" opt; do
     case $opt in
         u) USERNAME="$OPTARG" ;;
         p) SSHPORT="$OPTARG" ;;
+        z) USER_TZ="$OPTARG" ;;
         h)
-            echo "用法: $0 -u <用户名> -p <端口>"
+            echo "用法: $0 -u <用户名> -p <端口> [-z <时区，如 Asia/Hong_Kong>]"
             exit 0
             ;;
         *)
@@ -36,15 +38,48 @@ if [ "$EUID" -ne 0 ]; then
     exit 1
 fi
 
-# ---------- 设置时区为香港时间 ----------
-echo ">>> 设置系统时区为 Asia/Hong_Kong ..."
+# ---------- 设置系统时区为 UTC ----------
+echo ">>> 设置系统时区为 UTC ..."
 if command -v timedatectl >/dev/null 2>&1; then
-    timedatectl set-timezone Asia/Hong_Kong
-    timedatectl status --no-pager
+    timedatectl set-timezone UTC
 else
-    ln -sf /usr/share/zoneinfo/Asia/Hong_Kong /etc/localtime
-    echo "Asia/Hong_Kong" > /etc/timezone 2>/dev/null || true
+    ln -sf /usr/share/zoneinfo/UTC /etc/localtime
+    echo "UTC" > /etc/timezone 2>/dev/null || true
 fi
+
+# 校验时区名称是否有效
+valid_tz() {
+    [ -n "$1" ] && [[ "$1" != *..* ]] && [ -f "/usr/share/zoneinfo/$1" ]
+}
+
+# 为用户选择时区并写入 ~/.bashrc（仅对本次新创建的用户调用）
+configure_user_tz() {
+    local tz="${USER_TZ}"
+    if [ -n "${tz}" ] && ! valid_tz "${tz}"; then
+        echo "警告: 参数指定的时区 ${tz} 无效，改为交互选择。"
+        tz=""
+    fi
+    while [ -z "${tz}" ]; do
+        local input=""
+        if [ -r /dev/tty ]; then
+            read -r -p "请为用户 ${USERNAME} 选择时区（如 Asia/Hong_Kong、Asia/Shanghai，直接回车默认 UTC）: " input </dev/tty || input=""
+        fi
+        input="${input:-UTC}"
+        if valid_tz "${input}"; then
+            tz="${input}"
+        else
+            echo "无效的时区: ${input}（可用 timedatectl list-timezones 查看）"
+            [ -r /dev/tty ] || tz="UTC"
+        fi
+    done
+    local bashrc="/home/${USERNAME}/.bashrc"
+    touch "${bashrc}"
+    sed -i '/^# >>> user timezone >>>$/,/^# <<< user timezone <<<$/d' "${bashrc}"
+    printf '# >>> user timezone >>>\nexport TZ=%s\n# <<< user timezone <<<\n' "${tz}" >> "${bashrc}"
+    chown "${USERNAME}:${USERNAME}" "${bashrc}"
+    USER_TZ="${tz}"
+    echo "用户 ${USERNAME} 时区已设置为 ${tz}（写入 ${bashrc}）"
+}
 
 # ---------- 创建用户 ----------
 echo ">>> 创建用户 ${USERNAME} ..."
@@ -52,6 +87,7 @@ if id "${USERNAME}" &>/dev/null; then
     echo "用户 ${USERNAME} 已存在，跳过创建。"
 else
     useradd -m -s /bin/bash "${USERNAME}"
+    configure_user_tz
     echo "请设置用户 ${USERNAME} 的密码:"
     while true; do
         if [ ! -r /dev/tty ]; then
@@ -162,11 +198,27 @@ if [ -f "${CLOUD_CFG}" ]; then
     sed -i 's/^#\?PasswordAuthentication.*/PasswordAuthentication no/' "${CLOUD_CFG}"
 fi
 
+# ---------- 启用后量子密钥交换算法 ----------
+echo ">>> 配置后量子 KexAlgorithms (/etc/ssh/sshd_config.d/00-pqc-only.conf) ..."
+PQC_CFG="/etc/ssh/sshd_config.d/00-pqc-only.conf"
+mkdir -p /etc/ssh/sshd_config.d
+tee "${PQC_CFG}" >/dev/null <<'EOF'
+KexAlgorithms mlkem768x25519-sha256,mlkem1024nistp384-sha384,mlkem768nistp256-sha256,sntrup761x25519-sha512,sntrup761x25519-sha512@openssh.com
+EOF
+chmod 644 "${PQC_CFG}"
+
 # ---------- 验证 SSH 配置并重启 ----------
 echo ">>> 测试 SSH 配置 ..."
 if ! sshd -t; then
-    echo "错误: sshd 配置测试失败，请检查配置文件。"
-    exit 1
+    if [ -f "${PQC_CFG}" ]; then
+        echo "警告: 当前 OpenSSH 可能不支持所配置的后量子算法，移除 ${PQC_CFG} 后重试 ..."
+        rm -f "${PQC_CFG}"
+    fi
+    if ! sshd -t; then
+        echo "错误: sshd 配置测试失败，请检查配置文件。"
+        exit 1
+    fi
+    echo "警告: 已回退为不启用后量子算法，请升级 OpenSSH（需 9.9+）。"
 fi
 
 # ---------- 配置 firewalld 放行 SSH 端口 ----------
@@ -305,7 +357,8 @@ fi
 
 echo "============================================="
 echo "配置完成！请验证以下功能："
-echo "0. 时区: $(timedatectl show -p Timezone --value 2>/dev/null || echo 'Asia/Hong_Kong')"
+echo "0. 系统时区: $(timedatectl show -p Timezone --value 2>/dev/null || echo 'UTC')；用户时区: ${USER_TZ:-未变更（用户已存在）}"
+echo "   SSH 密钥交换: 仅后量子算法（${PQC_CFG}）；客户端需 OpenSSH 9.9+ 才能连接"
 echo "   防火墙: firewalld 已放行 TCP ${SSHPORT}；fail2ban 已启用 sshd 防护"
 echo "1. 将下方输出的私钥保存到本地文件，并执行 chmod 600 <私钥文件>"
 echo "   登录: ssh -i <私钥文件> ${USERNAME}@<服务器IP> -p ${SSHPORT}"

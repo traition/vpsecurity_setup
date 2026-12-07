@@ -8,7 +8,7 @@
 
 | 项目 | 说明 |
 |------|------|
-| 时区 | 设置为 **Asia/Hong_Kong**（香港时间） |
+| 时区 | 系统时区设为 **UTC**；新建用户可选择时区（`-z` 参数或交互输入，默认 UTC），写入 `~/.bashrc` |
 | 用户 | 创建指定用户（已存在则跳过），加入 `wheel` 组 |
 | SSH 密钥 | 生成 ed25519 密钥对，公钥写入 `~/.ssh/authorized_keys`；脚本结束时输出私钥并删除服务器副本 |
 | SSH 服务 | 自定义端口、禁止 root / 密码登录、仅允许 `publickey,keyboard-interactive` |
@@ -89,7 +89,7 @@ sudo whoami
 
 ## 脚本会修改的主要文件
 
-- 系统时区（`timedatectl set-timezone Asia/Hong_Kong`）
+- 系统时区（`timedatectl set-timezone UTC`）；新用户时区写入 `~/.bashrc`（`export TZ=...`）；`/etc/ssh/sshd_config.d/00-pqc-only.conf`（后量子 KexAlgorithms）
 - `/etc/ssh/sshd_config` 及 `sshd_config.d` 下相关片段（如 `50-redhat.conf`、`50-cloud-init.conf`）
 - **firewalld** 规则（永久放行 `-p` 指定的 TCP 端口）
 - `/etc/fail2ban/jail.d/sshd.local`（启用 sshd jail，端口与 `-p` 一致）
