@@ -184,6 +184,7 @@ if ! ls "${STATE_DIR}"/pending-* >/dev/null 2>&1; then
     for f in /etc/pam.d/sshd /etc/pam.d/system-auth; do
         [ -f "$f" ] && sed -i '/pam_google_authenticator\.so/ s/[[:space:]]\+nullok//' "$f"
     done
+    sed -i '/# vpsec-pending$/d' /etc/pam.d/sshd
 fi
 sed -i '/^# >>> vpsec first-login >>>$/,/^# <<< vpsec first-login <<<$/d' "${SSHD_CFG}"
 rm -f /etc/sudoers.d/vpsec-first-login
@@ -583,6 +584,12 @@ for f in "${PAM_SSHD}" "${PAM_SYS}"; do
         sed -i '/pam_google_authenticator\.so/ s/$/ nullok/' "$f"
     fi
 done
+# nullok 对无密钥文件的账户返回 PAM_IGNORE；sshd 的 auth 栈若全部被忽略会判定失败
+# （客户端报 "unexpected message type 51"），故临时追加 pam_permit（公钥已先行验证）
+sed -i '/# vpsec-pending$/d' "${PAM_SSHD}"
+if [ "${PENDING}" -eq 1 ]; then
+    sed -i '/pam_google_authenticator\.so/a auth required pam_permit.so # vpsec-pending' "${PAM_SSHD}"
+fi
 [ "${PENDING}" -eq 1 ] && echo "已为待注册 2FA 的账户临时启用 nullok（首次登录流程结束后自动移除）。"
 
 # 登录确认钩子：PQ-only 期间任何成功登录即取消回滚
