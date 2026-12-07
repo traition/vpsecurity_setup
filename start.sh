@@ -338,8 +338,20 @@ fi
 
 # ---------- 安装所需软件 ----------
 echo ">>> 安装 EPEL 与必要软件包 ..."
-dnf install -y epel-release || echo "EPEL 安装失败，继续尝试安装剩余包"
-dnf install -y google-authenticator sudo fail2ban firewalld
+. /etc/os-release 2>/dev/null || true
+echo "系统: ${PRETTY_NAME:-未知}"
+# EPEL 10 的部分依赖位于 CRB 仓库，需先启用
+dnf install -y 'dnf-command(config-manager)' >/dev/null 2>&1 || true
+dnf config-manager --set-enabled crb 2>/dev/null || /usr/bin/crb enable 2>/dev/null || true
+if ! dnf install -y epel-release; then
+    echo "错误: epel-release 安装失败。本脚本面向 AlmaLinux/RHEL 系；Amazon Linux 等发行版没有 EPEL，fail2ban/google-authenticator 需自行提供。"
+    exit 1
+fi
+dnf makecache -y || true
+if ! dnf install -y google-authenticator sudo fail2ban firewalld; then
+    echo "错误: 软件包安装失败。请检查: dnf repolist（应含 epel、crb）、dnf info fail2ban google-authenticator"
+    exit 1
+fi
 
 # ---------- 加入 wheel 组 ----------
 usermod -aG wheel "${USERNAME}"
