@@ -165,18 +165,34 @@ case "$(passwd -S "${U}" | awk '{print $2}')" in
         ;;
 esac
 
+SAVED="${STATE_DIR}/ga-${U}.txt"   # 暂存注册输出（root 只读），确认保存后删除
 if [ ! -s "${GA_FILE}" ]; then
     GA_BASE=(google-authenticator -t -f -C -d -w 3 -e 5 -Q ANSI)
     run_ga() { runuser -u "${U}" -- env HOME="/home/${U}" "${GA_BASE[@]}" "$@"; }
-    run_ga -r3 -R30 || run_ga -u || true
+    ( umask 077; : > "${SAVED}" )
+    { run_ga -r3 -R30 || run_ga -u || true; } 2>&1 | tee "${SAVED}"
+elif [ -s "${SAVED}" ]; then
+    echo "上次注册尚未确认保存，重新显示："
+    cat "${SAVED}"
 fi
 if [ ! -s "${GA_FILE}" ]; then
+    rm -f "${SAVED}"
     echo "错误: Google Authenticator 配置失败，请重新登录重试。"
     exit 1
 fi
 
+# 必须由用户明确确认后才结束会话；客户端提前断开时，重新登录会再次显示上述内容
 echo ""
+echo "============================================="
 echo "⚠️  请立即保存上面的密钥/QR 与 5 个紧急备用码！"
+echo "    在你确认之前不会完成配置，会话也不会自动结束。"
+echo "    若不慎断开，重新登录可再次查看。"
+echo "============================================="
+while true; do
+    read -r -p "已保存并已在验证器 App 中添加？输入 SAVED 继续: " ANS || exit 1
+    [ "${ANS}" = "SAVED" ] && break
+done
+rm -f "${SAVED}"
 
 # ---- 收尾：恢复严格 2FA、取消强制命令 ----
 rm -f "${STATE_DIR}/pending-${U}"
